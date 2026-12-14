@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ECG Heart Lab | Admin</title><link rel="stylesheet" href="css/style.css"></head>
+<body><div class="blob b1"></div><div class="blob b2"></div><main class="wrap admin-wrap" id="app"></main>
+<script src="js/firebase-app-compat.js"></script><script src="js/firebase-auth-compat.js"></script><script src="js/firebase-firestore-compat.js"></script><script src="js/firebase-config.js"></script><script src="js/cloud.js"></script><script src="js/ecg.js"></script><script src="js/xlsx.full.min.js"></script><script>
+const $=s=>document.querySelector(s),app=$("#app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=s=>String(Math.floor((Number(s)||0)/60)).padStart(2,"0")+":"+String((Number(s)||0)%60).padStart(2,"0");
+let cloud=[];
+const records=()=>cloud.slice().sort((a,b)=>(b.id||0)-(a.id||0));
+function gate(msg){
+ app.innerHTML=`<section class="card admin-login"><div class="admin-brand">💓 ECG Heart Lab</div><h1>Admin sign in</h1><p class="dim">Sign in with your Firebase admin email and password.</p><input id="em" type="email" placeholder="Admin email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password" style="margin-top:10px"><button class="btn" id="login" style="margin-top:14px;width:100%">Sign in</button><p id="error" class="admin-error">${esc(msg||"")}</p><a href="index.html" class="dim">← Back to game</a></section>`;
+ const go=()=>firebase.auth().signInWithEmailAndPassword($("#em").value.trim(),$("#pw").value).catch(e=>$("#error").textContent="Sign in failed: "+e.code);
+ $("#login").onclick=go;$("#pw").onkeydown=e=>{if(e.key==="Enter")go()};
+}
+async function refresh(){
+ try{cloud=(await db.collection("results").get()).docs.map(d=>d.data());dashboard()}
+ catch(e){await firebase.auth().signOut();gate("Could not read results: "+e.code)}
+}
+function details(x){
+ const games=x.gq||[],tests=x.qt||[];
+ return `<details class="submission-details"><summary>View details</summary>
+ <h4>Game answers</h4><div class="admin-scroll"><table><thead><tr><th>Question</th><th>ECG topic</th><th>Score /5</th><th>Attempts</th><th>Status</th></tr></thead><tbody>${games.map(g=>`<tr><td>${g.no??"-"}</td><td>${esc(g.name||T[g.id]?.n||g.id)}</td><td>${g.score??0}</td><td>${g.attempts??"-"}</td><td>${esc(g.status||"Completed")}</td></tr>`).join("")||'<tr><td colspan="5">No question-level game data yet.</td></tr>'}</tbody></table></div>
+ <h4>Test answers</h4><div class="admin-scroll"><table><thead><tr><th>Question</th><th>ECG topic</th><th>Time</th><th>Result</th></tr></thead><tbody>${tests.map((t,i)=>`<tr><td>${i+1}</td><td>${esc(T[t.id]?.n||t.id)}</td><td>${t.sec??"-"} sec</td><td>${t.ok?"Correct":"Incorrect"}</td></tr>`).join("")||'<tr><td colspan="4">Test not submitted.</td></tr>'}</tbody></table></div></details>`;
+}
+function dashboard(){
+ const r=records(),tested=r.filter(x=>x.ts!=null),members=new Set(r.map(x=>(x.name||"").toLowerCase())).size;
+ const avg=tested.length?Math.round(tested.reduce((n,x)=>n+(((x.pz||0)+(x.ts||0))/120*100),0)/tested.length):0;
+ app.innerHTML=`<header class="admin-header"><div><div class="admin-brand">💓 ECG Heart Lab</div><h1>Submission dashboard</h1><p class="dim">Review each learner's game and test results before exporting.</p></div><div class="admin-actions"><a class="btn g" href="index.html">← Game</a><button class="btn g" onclick="refresh()">⟳ Refresh</button><button class="btn g" id="logout">Sign out</button></div></header>
+ <div class="stats admin-stats"><div class="card"><b>${members}</b>Members</div><div class="card"><b>${r.length}</b>Game sessions</div><div class="card"><b>${tested.length}</b>Tests submitted</div><div class="card"><b>${avg}%</b>Average result</div></div>
+ <section class="card submissions-card"><div class="section-heading"><div><h2>All submissions</h2><p class="dim">Expand “View details” to see every game question and test answer.</p></div><span class="result-count">${r.length} records</span></div>
+ <div class="admin-scroll"><table class="main-table"><thead><tr><th>#</th><th>Name</th><th>Date & time</th><th>Practice completed</th><th>Game score</th><th>Test score</th><th>Total</th><th>Status</th><th>Details</th></tr></thead><tbody>
+ ${r.map((x,i)=>{const completed=x.ts!=null,total=completed?(x.pz||0)+x.ts:"—",pct=completed?Math.round(total/120*100)+"%":"—";return `<tr><td>${i+1}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.t)}</td><td>${x.dn??0}/20</td><td>${x.pz??0}/100</td><td>${x.ts==null?"—":x.ts+"/20"}</td><td>${pct}</td><td><span class="status ${completed?"complete":"progress"}">${completed?"Test submitted":"In progress"}</span></td><td>${details(x)}</td></tr>`}).join("")||'<tr><td colspan="9" class="empty-row">No submissions yet.</td></tr>'}
+ </tbody></table></div></section>
+ <section class="card export-card"><div><h2>Export to Excel</h2><p class="dim">Download game results and test results as two separate Excel files.</p></div><div class="row"><button class="btn" id="exportGame" ${r.length?"":"disabled"}>⬇ Game results (.xlsx)</button><button class="btn" id="exportTest" ${r.length?"":"disabled"}>⬇ Test results (.xlsx)</button></div></section>
+ <div class="admin-footer"><span>ECG Heart Lab</span><button class="text-button" id="clearData">Clear all submissions</button></div>`;
+ $("#logout").onclick=()=>firebase.auth().signOut();
+ $("#exportGame").onclick=()=>exportWorkbook(r,"game");$("#exportTest").onclick=()=>exportWorkbook(r,"test");
+ $("#clearData").onclick=()=>{if(confirm("Permanently delete ALL submissions from every device?"))Promise.all(cloud.map(x=>db.collection("results").doc(String(x.id)).delete())).then(()=>{localStorage.removeItem(KEY);localStorage.removeItem(PEND);refresh()})};
+}
+function exportWorkbook(r,kind){
+ const gameRows=[],testRows=[],summaryRows=[];
+ r.forEach((x,i)=>{
+  const games=x.gq||[];
+  if(games.length)games.forEach(g=>gameRows.push([i+1,x.name,x.t,g.no??"",g.name||T[g.id]?.n||g.id,g.score??0,g.attempts??"",g.status||"Completed"]));
+  else gameRows.push([i+1,x.name,x.t,"","","","","No question detail recorded"]);
+  const qs=x.qt||[];
+  if(qs.length)qs.forEach((q,j)=>testRows.push([i+1,x.name,x.t,j+1,T[q.id]?.n||q.id,q.sec??"",q.ok?"Correct":"Incorrect",x.ts??"",x.tt==null?"":fmt(x.tt)]));
+  else testRows.push([i+1,x.name,x.t,"","","","","Not submitted",""]);
+  const total=x.ts==null?"":(x.pz||0)+x.ts;
+  summaryRows.push([i+1,x.name,x.t,x.dn??0,x.pz??0,x.ts??"",total,total===""?"":Math.round(total/120*100)+"%",x.ts==null?"In progress":"Test submitted",x.tt==null?"":fmt(x.tt)]);
+ });
+ const wb=XLSX.utils.book_new();
+ const add=(name,head,rows)=>{const ws=XLSX.utils.aoa_to_sheet([head,...rows]);ws["!cols"]=head.map((v,c)=>({wch:Math.min(40,Math.max(v.length,...rows.map(x=>String(x[c]??"").length))+2)}));ws["!autofilter"]={ref:ws["!ref"]};XLSX.utils.book_append_sheet(wb,ws,name)};
+ if(kind==="game"){
+  add("Game Summary",["Session #","Name","Date & time","Practice completed /20","Game score /100"],summaryRows.map(x=>x.slice(0,5)));
+  add("Game Answers",["Session #","Name","Date & time","Game question #","ECG topic","Score /5","Attempts","Status"],gameRows);
+ }else{
+  add("Test Summary",["Session #","Name","Date & time","Test score /20","Status","Test duration","Warnings"],summaryRows.map((x,i)=>[x[0],x[1],x[2],x[5],x[8],x[9],r[i].warn??0]));
+  add("Test Answers",["Session #","Name","Date & time","Test question #","ECG topic","Time (seconds)","Answer","Test score /20","Test duration"],testRows);
+ }
+ XLSX.writeFile(wb,kind==="game"?"ECG_Game_Results.xlsx":"ECG_Test_Results.xlsx");
+}
+firebase.auth().onAuthStateChanged(u=>u?refresh():gate());
+</script></body></html>
